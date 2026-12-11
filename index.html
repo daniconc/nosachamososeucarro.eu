@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nós achamos o seu carro</title>
+<meta name="description" content="Esqueceu-se de onde deixou o carro? Nós achamos.">
+<meta name="theme-color" content="#2e3137">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230f5aa8'/%3E%3Cpath d='M22 50V14h13a11 11 0 0 1 0 22h-6v14z M29 21v8h6a4 4 0 0 0 0-8z' fill='%23fff' fill-rule='evenodd'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --asphalt:#2e3137;
+    --sign:#f6b800;
+    --blue:#0f5aa8;
+    --amber:#ffb21a;
+    --led-red:#ff6a55;
+    --led-green:#6dff98;
+    --font:"Bahnschrift","DIN Alternate","DIN 2014","D-DIN","Roboto Condensed","Arial Narrow","Helvetica Neue",Arial,sans-serif;
+    --pad:clamp(14px,2.4vw,32px);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--asphalt);
+    color:#fff;
+    font-family:var(--font);
+    overflow:hidden;
+    touch-action:pinch-zoom;
+    -webkit-user-select:none;user-select:none;
+    -webkit-tap-highlight-color:transparent;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  /* The car park: floor, cars, darkness, labels */
+  .layer{position:fixed;inset:0;pointer-events:none}
+  canvas.layer{width:100%;height:100%}
+  #floor{z-index:0}
+  #cars{z-index:1;transition:opacity .3s ease}
+  #cars.fade{opacity:0}
+  #dark{z-index:2}
+  .fx{z-index:3}
+
+  .car{position:absolute}
+  .car__in{width:100%;height:100%}
+  .car svg{display:block;width:100%;height:100%;overflow:visible}
+  .car .hz{opacity:0}
+  .car.hz-on .hz{opacity:1}
+  .car.found .car__in{animation:unlock .5s ease-out 2}
+  @keyframes unlock{0%,100%{transform:scale(1)}40%{transform:scale(1.07)}}
+
+  /* The hanging sign */
+  .hud{
+    position:fixed;z-index:4;
+    top:max(var(--pad),env(safe-area-inset-top));
+    left:max(var(--pad),env(safe-area-inset-left));
+    right:var(--pad);
+    pointer-events:none;
+  }
+  /* A little shade behind the words, so they stay readable when the lights are on */
+  .hud::before{
+    content:"";position:absolute;z-index:-1;
+    left:calc(-1 * var(--pad) - 20px);top:calc(-1 * var(--pad) - 20px);
+    width:min(56rem,calc(100vw + 40px));height:calc(100% + 2 * var(--pad) + 5rem);
+    background:radial-gradient(110% 100% at 0 0,rgba(6,8,11,.72) 0%,rgba(6,8,11,.5) 45%,rgba(6,8,11,0) 78%);
+  }
+  .plate{
+    display:inline-flex;align-items:center;gap:.4em;max-width:100%;
+    font-size:clamp(1.75rem,3.4vw + .7rem,4.1rem);
+    background:var(--sign);color:#000;
+    padding:.24em .46em .24em .24em;
+    border-radius:.16em;
+    box-shadow:inset 0 0 0 .06em var(--sign),inset 0 0 0 .1em #000,0 .45em 1.2em rgba(0,0,0,.5);
+  }
+  .plate__p{
+    flex:none;display:grid;place-items:center;
+    width:1.2em;height:1.2em;
+    background:var(--blue);color:#fff;
+    border-radius:.12em;
+    font-weight:700;line-height:1;
+    box-shadow:inset 0 0 0 .05em var(--blue),inset 0 0 0 .09em #fff;
+  }
+  .plate h1{font:inherit;font-weight:700;line-height:1.02;letter-spacing:-.005em;padding-right:.05em}
+  .lede{
+    margin-top:1rem;max-width:31ch;
+    font-size:clamp(1.05rem,.55vw + .9rem,1.35rem);line-height:1.38;
+    color:#f3f1ea;
+    text-shadow:0 1px 2px #000,0 0 14px rgba(0,0,0,.85);
+  }
+  .hint{
+    margin-top:.55rem;max-width:34ch;
+    font-size:clamp(.88rem,.3vw + .8rem,1rem);line-height:1.35;
+    color:rgba(243,241,234,.66);
+    text-shadow:0 1px 2px #000;
+    transition:opacity .6s ease;
+  }
+  .hint.gone{opacity:0}
+
+  /* The LED guidance board */
+  .board{
+    position:fixed;z-index:4;
+    right:max(var(--pad),env(safe-area-inset-right));
+    bottom:max(var(--pad),env(safe-area-inset-bottom));
+    width:min(19.5rem,calc(100vw - 2 * var(--pad)));
+    padding:.8rem 1.05rem .85rem;
+    background:#101010 radial-gradient(circle,#252525 .85px,transparent 1.3px) 0 0/3px 3px;
+    border-radius:7px;
+    box-shadow:0 0 0 4px #3b3c3f,0 0 0 5px #000,0 14px 34px rgba(0,0,0,.6);
+    font-weight:700;letter-spacing:.03em;
+    overflow:hidden;pointer-events:none;
+  }
+  .board::after{
+    content:"";position:absolute;inset:0;
+    background:radial-gradient(circle,transparent .85px,#101010 1.3px) 0 0/3px 3px;
+  }
+  .board__status{
+    font-size:clamp(1.45rem,1.1vw + 1.05rem,2rem);line-height:1.15;
+    color:var(--amber);text-shadow:0 0 .35em rgba(255,178,26,.75);
+    white-space:nowrap;
+  }
+  .board__row{display:flex;gap:1.4em;margin-top:.35rem;font-size:clamp(1.15rem,.5vw + 1rem,1.35rem);line-height:1.2}
+  .lost{color:var(--led-red);text-shadow:0 0 .3em rgba(255,106,85,.85)}
+  .won{color:var(--led-green);text-shadow:0 0 .3em rgba(109,255,152,.75)}
+
+  /* What the torch says */
+  .tag{
+    position:absolute;left:0;top:0;max-width:min(15rem,70vw);
+    padding:.42em .66em .46em;
+    background:#fffdf6;color:#000;
+    font-size:clamp(.95rem,.35vw + .85rem,1.08rem);line-height:1.25;
+    border-radius:3px;
+    box-shadow:0 8px 22px rgba(0,0,0,.5);
+    opacity:0;transition:opacity .16s ease;
+  }
+  .tag.on{opacity:1}
+  .bip{
+    position:absolute;left:0;top:0;
+    font-weight:700;white-space:nowrap;
+    font-size:clamp(1.35rem,1.1vw + 1rem,2.1rem);
+    color:var(--amber);
+    text-shadow:0 2px 0 #000,0 0 16px rgba(255,178,26,.65);
+    opacity:0;translate:-50% -50%;
+  }
+  .bip.on{animation:bip 1.1s ease-out forwards}
+  @keyframes bip{0%{opacity:0;scale:.6}22%{opacity:1;scale:1.15}40%{scale:1}78%{opacity:1}100%{opacity:0;scale:1.04}}
+
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+
+  @media (max-width:560px){
+    .board{left:max(var(--pad),env(safe-area-inset-left));width:auto;padding:.6rem .85rem .7rem}
+    .lede{max-width:none}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .car.found .car__in{animation:none}
+    .bip.on{animation:none;opacity:0}
+    #cars,.tag,.hint{transition:none}
+  }
+</style>
+</head>
+<body>
+  <canvas id="floor" class="layer" aria-hidden="true"></canvas>
+  <div id="cars" class="layer" aria-hidden="true"></div>
+  <canvas id="dark" class="layer" aria-hidden="true"></canvas>
+  <div class="fx layer" aria-hidden="true">
+    <div class="tag" id="tag"></div>
+    <div class="bip" id="bip">Bip bip!</div>
+  </div>
+
+  <main class="hud">
+    <div class="plate">
+      <span class="plate__p" aria-hidden="true">P</span>
+      <h1>Nós achamos o seu carro.</h1>
+    </div>
+    <p class="lede">Estacionou ao lado de um pilar, junto a um carro cinzento. Excelente pista. Deixe connosco.</p>
+    <p class="hint" id="hint">Mexa o rato, ou arraste o dedo, para procurar por sua conta.</p>
+    <p class="sr-only">Por trás do texto há uma animação decorativa: num parque de estacionamento às escuras, uma lanterna procura um carro entre muitos outros até o encontrar.</p>
+  </main>
+
+  <div class="board" aria-hidden="true">
+    <div class="board__status" id="status">Piso −2</div>
+    <div class="board__row">
+      <span class="lost">Perdidos <span id="lost">1</span></span>
+      <span class="won">Achados <span id="won">0</span></span>
+    </div>
+  </div>
+
+<script>
+(() => {
+  'use strict';
+
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const $ = id => document.getElementById(id);
+  const floorC = $('floor'), darkC = $('dark'), carsEl = $('cars');
+  const tagEl = $('tag'), bipEl = $('bip'), statusEl = $('status');
+  const lostEl = $('lost'), wonEl = $('won'), hintEl = $('hint');
+  const hud = document.querySelector('.hud'), board = document.querySelector('.board');
+  const fctx = floorC.getContext('2d'), dctx = darkC.getContext('2d');
+  const FONT = '"Bahnschrift","DIN Alternate","DIN 2014","D-DIN","Roboto Condensed","Arial Narrow","Helvetica Neue",Arial,sans-serif';
+  const DARK = 0.87;
+
+  // Car colours, weighted the way a real car park looks: mostly white, silver, grey and black.
+  const COLORS = [
+    ['#e7e8ea', 17, 'light'], ['#b9bec6', 15, 'grey'], ['#838a93', 15, 'grey'], ['#555a62', 10, 'grey'],
+    ['#202328', 13, 'dark'], ['#27395a', 6, ''], ['#7c2327', 5, ''], ['#c4442f', 7, ''],
+    ['#3e70b1', 6, ''], ['#2f6a4c', 4, ''], ['#d6ab3c', 2, '']
+  ];
+  const TOTAL = COLORS.reduce((s, c) => s + c[1], 0);
+
+  const QUIPS = ['Não é este.', 'Este é parecido… mas não.', 'Este é do vizinho.', 'Bonito, mas não é o seu.', 'Também não.', 'Hmm… não.'];
+  const GREY_QUIP = 'Cinzento, como metade do parque. Não é.';
+  const CROOKED_QUIP = 'Este está mal estacionado. Não pode ser o seu… pois não?';
+  const ALMOST_QUIP = 'Quase!';
+  const FOUND_LINES = ['Cá está ele!', 'Encontrado. Exatamente onde o deixou.', 'Cá está ele, mesmo onde jurava que não estava.'];
+  const USER_FOUND = 'Encontrou-o por sua conta! Afinal não precisava de nós.';
+
+  // Top-down car, nose up. Hazard lights sit in the .hz group.
+  const CAR_SVG = '<svg viewBox="0 0 40 88" preserveAspectRatio="none" focusable="false">' +
+    '<rect x="-1" y="-1" width="42" height="90" rx="14" fill="rgba(0,0,0,.32)"/>' +
+    '<rect x="-2.2" y="27" width="5" height="4.2" rx="2" fill="currentColor"/>' +
+    '<rect x="37.2" y="27" width="5" height="4.2" rx="2" fill="currentColor"/>' +
+    '<rect x="1" y="1" width="38" height="86" rx="12" fill="currentColor" stroke="rgba(0,0,0,.35)" stroke-width="1"/>' +
+    '<rect x="6" y="5" width="28" height="17" rx="7" fill="rgba(255,255,255,.13)"/>' +
+    '<path d="M6 27 Q20 21 34 27 L32 38 Q20 35 8 38 Z" fill="#141a22"/>' +
+    '<rect x="8.5" y="40" width="23" height="25" rx="4" fill="rgba(255,255,255,.08)"/>' +
+    '<path d="M8 67 Q20 70 32 67 L34 76 Q20 80 6 76 Z" fill="#141a22"/>' +
+    '<rect x="6" y="1.8" width="8" height="3" rx="1.5" fill="#fff4d2"/>' +
+    '<rect x="26" y="1.8" width="8" height="3" rx="1.5" fill="#fff4d2"/>' +
+    '<rect x="6" y="83.6" width="8" height="2.4" rx="1.2" fill="#b8271f"/>' +
+    '<rect x="26" y="83.6" width="8" height="2.4" rx="1.2" fill="#b8271f"/>' +
+    '<g class="hz" fill="#ffb21a"><circle cx="4" cy="6" r="3.2"/><circle cx="36" cy="6" r="3.2"/>' +
+    '<circle cx="4" cy="82" r="3.2"/><circle cx="36" cy="82" r="3.2"/></g></svg>';
+
+  let W = 0, H = 0, DPR = 1, unit = 60, bayD = 100, laneH = 90, baseR = 120;
+  let geo = null, cars = [], target = null, hudRect = null, boardRect = null;
+  const beam = { x: 0, y: 0, vx: 0, vy: 0, r: 0, rGoal: 0, gx: 0, gy: 0 };
+  const pointer = { x: 0, y: 0 };
+  let mode = 'intro', queue = [], current = null, arrived = false, pauseUntil = 0;
+  let lastInput = -1e9, won = 0, foundAt = 0, lastQuip = '', hazOn = false, darkAlpha = 0;
+  let lastStatus = statusEl.textContent;
+  let t0 = performance.now(), last = t0;
+
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const d2 = (c, x, y) => (c.x - x) ** 2 + (c.y - y) ** 2;
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  // Seeded random numbers, so the floor stays the same between rounds.
+  function seeded(a) {
+    return () => {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function colour() {
+    let r = Math.random() * TOTAL;
+    for (const c of COLORS) { if ((r -= c[1]) < 0) return c; }
+    return COLORS[0];
+  }
+  function setStatus(s) { if (s !== lastStatus) { statusEl.textContent = s; lastStatus = s; } }
+  function inflate(q, m) { return { l: q.left - m, t: q.top - m, r: q.right + m, b: q.bottom + m }; }
+  function hits(rc, x, y) { return !!rc && x > rc.l && x < rc.r && y > rc.t && y < rc.b; }
+  function overlaps(rc, x, y, w, h) { return !!rc && x < rc.r && x + w > rc.l && y < rc.b && y + h > rc.t; }
+
+  function measureUI() {
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const el of hud.children) {
+      if (el.classList.contains('sr-only')) continue;
+      const q = el.getBoundingClientRect();
+      if (!q.width) continue;
+      l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom);
+    }
+    hudRect = l < Infinity ? inflate({ left: l, top: t, right: r, bottom: b }, 18) : null;
+    boardRect = inflate(board.getBoundingClientRect(), 18);
+  }
+
+  // A car is a good candidate if it is fully on screen and not hidden behind the sign or the board.
+  function usable(c, m = 10) {
+    const hw = c.w / 2, hl = c.l / 2;
+    if (c.x - hw < m || c.x + hw > W - m || c.y - hl < m || c.y + hl > H - m) return false;
+    return !overlaps(hudRect, c.x - hw, c.y - hl, c.w, c.l) && !overlaps(boardRect, c.x - hw, c.y - hl, c.w, c.l);
+  }
+
+  function buildGeometry() {
+    unit = clamp(Math.round(Math.min(W / 15, H / 8.5)), 44, 66);
+    bayD = Math.round(unit * 1.75);
+    laneH = Math.round(unit * 1.55);
+    baseR = clamp(Math.min(W, H) * 0.17, 74, 150);
+    const rows = [], lanes = [];
+    let y = -Math.round(bayD * rand(0.3, 0.55));
+    rows.push({ y, dir: 1 });            // dir 1: noses point down, towards the lane below
+    y += bayD;
+    while (y < H + bayD) {
+      lanes.push({ y, h: laneH }); y += laneH;
+      rows.push({ y, dir: -1 }); y += bayD;                  // noses up
+      rows.push({ y, dir: 1, pillars: true }); y += bayD;    // back to back with the row above
+    }
+    const x0 = -Math.round(unit * rand(0.15, 0.85));
+    const nBays = Math.ceil((W - x0) / unit) + 1;
+    geo = { rows, lanes, x0, nBays, seed: (Math.random() * 2147483647) | 0 };
+  }
+
+  function arrow(g, x, y, len, dir) {
+    const hw = len * 0.075, hh = len * 0.2, head = len * 0.36;
+    g.save(); g.translate(x, y); g.scale(dir, 1);
+    g.beginPath();
+    g.moveTo(-len / 2, -hw); g.lineTo(len / 2 - head, -hw); g.lineTo(len / 2 - head, -hh);
+    g.lineTo(len / 2, 0); g.lineTo(len / 2 - head, hh); g.lineTo(len / 2 - head, hw); g.lineTo(-len / 2, hw);
+    g.closePath(); g.fill(); g.restore();
+  }
+
+  function pillar(g, x, y, s) {
+    g.save(); g.translate(x, y);
+    g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(-s / 2 + 2, -s / 2 + 3, s, s);
+    g.fillStyle = '#f6b800'; g.fillRect(-s / 2, -s / 2, s, s);
+    g.beginPath(); g.rect(-s / 2, -s / 2, s, s); g.clip();
+    g.strokeStyle = '#000'; g.lineWidth = s * 0.14;
+    for (let k = -s * 1.5; k <= s * 1.5; k += s * 0.32) { g.beginPath(); g.moveTo(k - s, -s); g.lineTo(k + s, s); g.stroke(); }
+    const c = s * 0.62;
+    g.fillStyle = '#a19e96'; g.fillRect(-c / 2, -c / 2, c, c);
+    g.restore();
+  }
+
+  function drawFloor(occupied) {
+    const g = fctx, { rows, lanes, x0, nBays } = geo;
+    const R = seeded(geo.seed), rr = (a, b) => a + R() * (b - a);
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    g.fillStyle = '#2e3137'; g.fillRect(0, 0, W, H);
+
+    const n = Math.round(W * H / 650);
+    for (let i = 0; i < n; i++) {
+      g.fillStyle = R() < 0.5 ? 'rgba(255,255,255,.035)' : 'rgba(0,0,0,.14)';
+      const s = R() < 0.85 ? 1 : 2;
+      g.fillRect(R() * W, R() * H, s, s);
+    }
+
+    lanes.forEach(ln => {
+      g.fillStyle = 'rgba(0,0,0,.08)'; g.fillRect(0, ln.y, W, ln.h);
+      g.fillStyle = 'rgba(0,0,0,.09)';
+      g.fillRect(0, ln.y + ln.h * 0.24, W, ln.h * 0.12);
+      g.fillRect(0, ln.y + ln.h * 0.64, W, ln.h * 0.12);
+    });
+
+    // Oil stains in some bays
+    rows.forEach(r => {
+      for (let i = 0; i < nBays; i++) {
+        if (R() > 0.16) continue;
+        g.fillStyle = 'rgba(0,0,0,.18)';
+        g.beginPath();
+        g.ellipse(x0 + i * unit + unit / 2 + rr(-4, 4), r.y + bayD / 2 + rr(-8, 8), unit * rr(0.12, 0.22), bayD * rr(0.08, 0.15), 0, 0, Math.PI * 2);
+        g.fill();
+      }
+    });
+
+    g.strokeStyle = 'rgba(236,234,226,.8)';
+    g.lineWidth = Math.max(2, unit * 0.045);
+    rows.forEach(r => {
+      const back = r.dir === 1 ? r.y : r.y + bayD;
+      const front = r.dir === 1 ? r.y + bayD * 0.93 : r.y + bayD * 0.07;
+      g.beginPath();
+      for (let i = 0; i <= nBays; i++) { const x = x0 + i * unit; g.moveTo(x, back); g.lineTo(x, front); }
+      g.moveTo(0, back); g.lineTo(W, back);
+      g.stroke();
+    });
+
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = 'rgba(236,234,226,.5)';
+    g.font = `600 ${Math.round(unit * 0.22)}px ${FONT}`;
+    // Bay numbers, only where there is no car on top of them
+    rows.forEach((r, ri) => {
+      const yy = r.dir === 1 ? r.y + bayD * 0.84 : r.y + bayD * 0.16;
+      for (let i = 0; i < nBays; i++) {
+        if (occupied && occupied.has(ri * 1000 + i)) continue;
+        g.fillText(String(101 + ri * 40 + i), x0 + i * unit + unit / 2, yy);
+      }
+    });
+
+    const zones = 'ABCDEFGHJK';
+    lanes.forEach((ln, li) => {
+      const cy = ln.y + ln.h / 2, dir = li % 2 ? -1 : 1;
+      for (let x = x0 + unit * 2; x < W + unit * 3; x += unit * 7) {
+        g.fillStyle = 'rgba(236,234,226,.42)';
+        arrow(g, x, cy, unit * 1.15, dir);
+        g.fillStyle = 'rgba(246,184,0,.5)';
+        g.font = `700 ${Math.round(ln.h * 0.52)}px ${FONT}`;
+        g.fillText(zones[li % zones.length], x + unit * 3.5, cy + ln.h * 0.03);
+      }
+    });
+
+    const ps = unit * 0.36;
+    rows.forEach(r => {
+      if (!r.pillars) return;
+      for (let i = 1; i <= nBays; i += 3) pillar(g, x0 + i * unit, r.y, ps);
+    });
+  }
+
+  function placeCars() {
+    const { rows, x0, nBays } = geo;
+    const carW = unit * 0.64, carL = bayD * 0.8;
+    const occupied = new Set();
+    cars = [];
+    rows.forEach((r, ri) => {
+      for (let i = 0; i < nBays; i++) {
+        if (Math.random() > 0.72) continue;
+        occupied.add(ri * 1000 + i);
+        const x = x0 + i * unit + unit / 2 + rand(-1, 1) * unit * 0.05;
+        const y = r.y + bayD / 2 + rand(-1, 1) * bayD * 0.035;
+        if (x < -unit || x > W + unit || y < -bayD || y > H + bayD) continue;
+        const col = colour();
+        cars.push({ x, y, w: carW, l: carL, rot: (r.dir === 1 ? 180 : 0) + rand(-2.5, 2.5), color: col[0], kind: col[2], crooked: false, el: null });
+      }
+    });
+
+    // Every car park has one.
+    const pool = cars.filter(usable);
+    if (pool.length > 3) {
+      const c = pick(pool), s = Math.random() < 0.5 ? -1 : 1;
+      c.crooked = true; c.rot += s * rand(9, 13); c.x += s * unit * 0.16;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const c of cars) {
+      const el = document.createElement('div');
+      el.className = 'car';
+      el.style.cssText = `left:${(c.x - c.w / 2).toFixed(1)}px;top:${(c.y - c.l / 2).toFixed(1)}px;` +
+        `width:${c.w.toFixed(1)}px;height:${c.l.toFixed(1)}px;transform:rotate(${c.rot.toFixed(2)}deg);color:${c.color}`;
+      el.innerHTML = '<div class="car__in">' + CAR_SVG + '</div>';
+      c.el = el; frag.appendChild(el);
+    }
+    carsEl.replaceChildren(frag);
+    drawFloor(occupied);
+
+    // Your car: well inside the screen, not behind the sign or the board, and parked properly.
+    let options = cars.filter(c => usable(c, unit * 1.2) && !c.crooked);
+    if (!options.length) options = cars.filter(c => usable(c));
+    target = options.length ? pick(options) : (cars.length ? pick(cars) : null);
+    lostEl.textContent = '1';
+  }
+
+  function planSearch() {
+    queue = []; current = null; arrived = false;
+    if (!target) return;
+    const pool = shuffle(cars.filter(c => c !== target && usable(c)));
+    const decoys = pool.slice(0, 2 + Math.floor(Math.random() * 3));
+    const crooked = cars.find(c => c.crooked && usable(c));
+    if (crooked && decoys.length && !decoys.includes(crooked) && Math.random() < 0.45) decoys[0] = crooked;
+
+    const route = [];
+    let px = beam.x, py = beam.y;
+    while (decoys.length) {
+      decoys.sort((a, b) => d2(a, px, py) - d2(b, px, py));
+      const c = decoys.shift();
+      route.push({ car: c, kind: 'decoy' }); px = c.x; py = c.y;
+    }
+    const near = pool.filter(c => !route.some(q => q.car === c))
+      .sort((a, b) => d2(a, target.x, target.y) - d2(b, target.x, target.y))[0];
+    if (near && Math.sqrt(d2(near, target.x, target.y)) < unit * 2.6) route.push({ car: near, kind: 'almost' });
+    route.push({ car: target, kind: 'target' });
+    queue = route;
+  }
+
+  function quipFor(item) {
+    if (item.kind === 'almost') return ALMOST_QUIP;
+    if (item.car.crooked) return CROOKED_QUIP;
+    if (item.car.kind === 'grey' && lastQuip !== GREY_QUIP && Math.random() < 0.55) return (lastQuip = GREY_QUIP);
+    let q;
+    do { q = pick(QUIPS); } while (q === lastQuip);
+    return (lastQuip = q);
+  }
+
+  function showTag(car, text) {
+    tagEl.textContent = text;
+    tagEl.classList.add('on');
+    const w = tagEl.offsetWidth, h = tagEl.offsetHeight, gap = 16;
+    const hw = car.w * 0.5, hl = car.l * 0.5;
+    const opts = [
+      [car.x + hw + gap, car.y - hl * 0.6 - h / 2],
+      [car.x - hw - gap - w, car.y - hl * 0.6 - h / 2],
+      [car.x - w / 2, car.y + hl + gap],
+      [car.x - w / 2, car.y - hl - gap - h]
+    ];
+    let best = null;
+    for (const [x, y] of opts) {
+      const fits = x >= 8 && y >= 8 && x + w <= W - 8 && y + h <= H - 8;
+      if (!fits) continue;
+      if (!overlaps(hudRect, x, y, w, h) && !overlaps(boardRect, x, y, w, h)) { best = [x, y]; break; }
+      if (!best) best = [x, y];
+    }
+    if (!best) best = [clamp(opts[0][0], 8, W - w - 8), clamp(opts[0][1], 8, H - h - 8)];
+    tagEl.style.transform = `translate(${Math.round(best[0])}px,${Math.round(best[1])}px)`;
+  }
+  function hideTag() { tagEl.classList.remove('on'); }
+
+  function showBip(car) {
+    let y = car.y - car.l * 0.5 - unit * 0.5;
+    if (y < 24 || hits(hudRect, car.x, y)) y = car.y + car.l * 0.5 + unit * 0.5;
+    bipEl.style.left = `${clamp(car.x, 70, W - 70)}px`;
+    bipEl.style.top = `${y}px`;
+    bipEl.classList.remove('on'); void bipEl.offsetWidth; bipEl.classList.add('on');
+  }
+
+  function found(by) {
+    mode = 'found'; foundAt = performance.now();
+    won += 1; wonEl.textContent = String(won); lostEl.textContent = '0';
+    setStatus('Encontrado!');
+    target.el.classList.add('found');
+    showTag(target, by === 'user' ? USER_FOUND : pick(FOUND_LINES));
+    showBip(target);
+    beam.rGoal = baseR * 1.3;
+  }
+
+  function nextRound() {
+    mode = 'reset';
+    hideTag(); bipEl.classList.remove('on');
+    if (target) target.el.classList.remove('found', 'hz-on');
+    hazOn = false;
+    carsEl.classList.add('fade');
+    beam.rGoal = baseR;
+    setTimeout(() => {
+      placeCars();
+      carsEl.classList.remove('fade');
+      setStatus('A procurar…');
+      mode = performance.now() - lastInput < 2600 ? 'user' : 'auto';
+      if (mode === 'auto') planSearch();
+    }, 340);
+  }
+
+  function temperature() {
+    const d = Math.hypot(beam.x - target.x, beam.y - target.y) / Math.hypot(W, H);
+    return d < 0.06 ? 'A ferver!' : d < 0.13 ? 'Quente' : d < 0.23 ? 'Morno' : d < 0.38 ? 'Frio' : 'Gelado';
+  }
+
+  // Lights on, a couple of flickers, then dark.
+  function flicker(ms) {
+    if (ms < 480) return 0;
+    if (ms < 540) return 0.82;
+    if (ms < 620) return 0.12;
+    if (ms < 680) return 0.86;
+    if (ms < 740) return 0.4;
+    return DARK;
+  }
+
+  function render(x, y) {
+    const g = dctx;
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = `rgba(6,8,11,${darkAlpha.toFixed(3)})`;
+    g.fillRect(0, 0, W, H);
+
+    const r = beam.r;
+    if (r > 2) {
+      g.globalCompositeOperation = 'destination-out';
+      let gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, 'rgba(0,0,0,1)');
+      gr.addColorStop(0.55, 'rgba(0,0,0,.97)');
+      gr.addColorStop(0.82, 'rgba(0,0,0,.5)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+
+      g.globalCompositeOperation = 'source-over';
+      gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, 'rgba(255,222,155,.17)');
+      gr.addColorStop(0.7, 'rgba(255,222,155,.06)');
+      gr.addColorStop(1, 'rgba(255,222,155,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    }
+
+    if (hazOn && target) {
+      const a = target.rot * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a), R = unit * 0.6;
+      for (const [lx, ly] of [[-0.4, -0.43], [0.4, -0.43], [-0.4, 0.43], [0.4, 0.43]]) {
+        const px = lx * target.w, py = ly * target.l;
+        const X = target.x + px * cs - py * sn, Y = target.y + px * sn + py * cs;
+        const gg = g.createRadialGradient(X, Y, 0, X, Y, R);
+        gg.addColorStop(0, 'rgba(255,178,26,.8)');
+        gg.addColorStop(0.3, 'rgba(255,178,26,.3)');
+        gg.addColorStop(1, 'rgba(255,178,26,0)');
+        g.fillStyle = gg; g.beginPath(); g.arc(X, Y, R, 0, Math.PI * 2); g.fill();
+      }
+    }
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+    last = now;
+    const t = (now - t0) / 1000;
+
+    if (mode === 'intro') {
+      const ms = now - t0;
+      darkAlpha = flicker(ms);
+      beam.rGoal = ms > 1150 ? baseR : 0;
+      if (ms > 1400) setStatus('A procurar…');
+      if (ms > 1500) {
+        mode = now - lastInput < 2600 ? 'user' : 'auto';
+        if (mode === 'auto') planSearch();
+      }
+    } else {
+      darkAlpha += (DARK - darkAlpha) * Math.min(1, dt * 6);
+    }
+
+    if (mode === 'auto' && target) {
+      if (!current) {
+        current = queue.shift() || null; arrived = false;
+        if (!current) { planSearch(); current = queue.shift() || null; }
+      }
+      if (current) {
+        beam.gx = current.car.x; beam.gy = current.car.y;
+        const d = Math.hypot(beam.x - beam.gx, beam.y - beam.gy);
+        if (!arrived && d < 9) {
+          arrived = true;
+          if (current.kind === 'target') found('auto');
+          else { showTag(current.car, quipFor(current)); pauseUntil = now + 1250; }
+        } else if (arrived && now > pauseUntil) {
+          hideTag(); current = null;
+        }
+      }
+    } else if (mode === 'user' && target) {
+      beam.gx = pointer.x; beam.gy = pointer.y;
+      if (Math.hypot(beam.x - target.x, beam.y - target.y) < target.l * 0.4) found('user');
+      else setStatus(temperature());
+      if (mode === 'user' && now - lastInput > 2600) {
+        mode = 'auto'; hideTag(); setStatus('A procurar…'); planSearch();
+      }
+    } else if (mode === 'found') {
+      beam.gx = target.x; beam.gy = target.y;
+      const ft = now - foundAt;
+      const on = ft < 2700 && Math.floor(ft / 320) % 2 === 0;
+      if (on !== hazOn) { hazOn = on; target.el.classList.toggle('hz-on', on); }
+      if (ft > 4200) nextRound();
+    }
+
+    const k = mode === 'user' ? 140 : 17, damp = 2 * Math.sqrt(k);
+    beam.vx += ((beam.gx - beam.x) * k - beam.vx * damp) * dt;
+    beam.vy += ((beam.gy - beam.y) * k - beam.vy * damp) * dt;
+    const sp = Math.hypot(beam.vx, beam.vy), cap = mode === 'user' ? 5000 : 760;
+    if (sp > cap) { beam.vx *= cap / sp; beam.vy *= cap / sp; }
+    beam.x += beam.vx * dt; beam.y += beam.vy * dt;
+    beam.r += (beam.rGoal - beam.r) * Math.min(1, dt * 9);
+
+    // A torch held by a hand, not a robot.
+    const amp = mode === 'auto' ? 1 : mode === 'intro' ? 0.6 : mode === 'user' ? 0.25 : 0.15;
+    const wx = (Math.sin(t * 1.1) * 4 + Math.sin(t * 2.7) * 2) * amp;
+    const wy = (Math.cos(t * 1.3) * 3 + Math.sin(t * 3.4) * 1.6) * amp;
+    render(beam.x + wx, beam.y + wy);
+    requestAnimationFrame(frame);
+  }
+
+  function staticScene() {
+    darkAlpha = 0.6;
+    if (target) {
+      beam.x = target.x; beam.y = target.y; beam.r = baseR * 1.2;
+      target.el.classList.add('found', 'hz-on'); hazOn = true;
+      won = Math.max(won, 1); wonEl.textContent = String(won); lostEl.textContent = '0';
+      setStatus('Encontrado!');
+      showTag(target, 'Cá está ele!');
+    }
+    render(beam.x, beam.y);
+  }
+
+  function layout() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    for (const c of [floorC, darkC]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+    measureUI();
+    buildGeometry(); placeCars();
+    hideTag(); bipEl.classList.remove('on'); hazOn = false;
+  }
+
+  function onPoint(x, y) {
+    pointer.x = x; pointer.y = y; lastInput = performance.now();
+    hintEl.classList.add('gone');
+    if (reduce) { beam.x = x; beam.y = y; render(x, y); return; }
+    if (mode === 'auto') { mode = 'user'; hideTag(); current = null; arrived = false; }
+  }
+
+  addEventListener('pointermove', e => onPoint(e.clientX, e.clientY), { passive: true });
+  addEventListener('pointerdown', e => onPoint(e.clientX, e.clientY), { passive: true });
+  addEventListener('keydown', e => {
+    const s = unit * 0.9;
+    const m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key];
+    if (!m) return;
+    e.preventDefault();
+    const useP = mode === 'user' || reduce;
+    onPoint(clamp((useP ? pointer.x : beam.x) + m[0], 0, W), clamp((useP ? pointer.y : beam.y) + m[1], 0, H));
+  });
+
+  let resizeTimer = 0;
+  addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const oldW = W || 1, oldH = H || 1;
+      layout();
+      beam.x = clamp(beam.x * W / oldW, 0, W); beam.y = clamp(beam.y * H / oldH, 0, H);
+      if (reduce) { staticScene(); return; }
+      beam.rGoal = mode === 'intro' ? beam.rGoal : baseR;
+      if (mode !== 'intro') { mode = 'auto'; setStatus('A procurar…'); planSearch(); }
+    }, 180);
+  });
+
+  layout();
+  beam.x = beam.gx = pointer.x = W * 0.6;
+  beam.y = beam.gy = pointer.y = H * 0.62;
+  if (reduce) {
+    staticScene();
+  } else {
+    t0 = last = performance.now();
+    requestAnimationFrame(frame);
+  }
+})();
+</script>
+</body>
+</html>
